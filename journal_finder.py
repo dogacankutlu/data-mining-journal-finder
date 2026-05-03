@@ -1,19 +1,6 @@
 """Bilgisayar Bilimleri yayın veritabanı üzerinde dergi önerici ve konu kümeleme.
 
-Boru hattı:
-    1. Özeti olan her makale için özetleri, yazar anahtar kelimelerini,
-       WoS KeywordsPlus alanlarını ve bağlı oldukları Yayın (dergi) kaydını çek.
-    2. Makale metinleri üzerinde TF-IDF temsili oluştur.
-    3. Her dergi için makale TF-IDF vektörlerinin ortalamasından oluşan
-       "profil" vektörleri hesapla (L2-normalize edilmiş). Böylece sorgu özeti,
-       tüm dergilerle kosinüs benzerliği ile karşılaştırılabilir.
-    4. Aynı kelime hazinesi üzerinde LDA uygulayarak yumuşak konu dağılımı elde et.
-       Bu dağılım hem konu kümelerini hem de dergi sıralamada ikinci bir kanal sağlar.
-    5. İki kanalı ayarlanabilir bir ağırlıkla birleştir.
-
-Neden k-means değil: Ödev, k-means dışında bir yöntem gerektiriyor. LDA yumuşak,
-yorumlanabilir konu üyelikleri sunar; ikincil dergi gruplandırması ise
-journal/konu matrisi üzerinde Ward aglomeratif kümeleme kullanır.
+Yöntem: TF-IDF + LDA (k-means kullanılmadı). Dergi gruplandırması Ward kümeleme ile yapıldı.
 """
 
 from __future__ import annotations
@@ -33,7 +20,7 @@ from sklearn.preprocessing import normalize
 
 DB_DEFAULT = Path(__file__).resolve().parent.parent / "CompSciencePub.sqlite"
 
-# Hemen her CS özetinde geçen ve dergi ayrımına katkısı olmayan alan-spesifik gürültü kelimeleri
+# Her özette geçen ama dergi ayrımına katkısı olmayan gereksiz kelimeler
 EXTRA_STOPWORDS = {
     "paper", "papers", "study", "studies", "result", "results", "method",
     "methods", "approach", "approaches", "propose", "proposed", "proposes",
@@ -48,17 +35,13 @@ STOPWORDS = frozenset(ENGLISH_STOP_WORDS) | EXTRA_STOPWORDS
 
 @dataclass
 class Corpus:
-    """Makale korpusunun bellek içi görünümü."""
-    articles: pd.DataFrame   # AcademicRecordID, PublicationID, Title, AbstractText, ...
-    journals: pd.DataFrame   # PublicationID, Name, n_articles
+    """Veritabanından yüklenen makale ve dergi verileri."""
+    articles: pd.DataFrame   # makale satırları
+    journals: pd.DataFrame   # dergi listesi ve makale sayıları
 
 
 def load_corpus(db_path: Path | str = DB_DEFAULT, min_articles: int = 5) -> Corpus:
-    """SQLite veritabanından çalışma korpusunu yükle.
-
-    min_articles özetten azına sahip dergileri çıkar — güvenilir sıralanmaları
-    mümkün değil ve konu modeline gürültü katarlar.
-    """
+    """Veritabanından makaleleri ve dergi bilgilerini yükle. Az özeti olan dergiler çıkarılır."""
     db_path = Path(db_path)
     if not db_path.exists():
         raise FileNotFoundError(db_path)
@@ -140,7 +123,7 @@ _COPYRIGHT_RE = re.compile(
 
 
 def clean_text(text: str) -> str:
-    """Küçük harfe çevir, yayıncı kalıplarını sil, yalnızca kelime benzeri token'ları tut."""
+    """Metni temizle: küçük harf, yayıncı ibarelerini sil, sadece kelimeleri al."""
     if not isinstance(text, str):
         return ""
     text = _COPYRIGHT_RE.sub(" ", text)
@@ -148,18 +131,13 @@ def clean_text(text: str) -> str:
 
 
 def build_documents(articles: pd.DataFrame) -> pd.Series:
-    """Her makale için başlık + özet + anahtar kelimeler birleştirilmiş tek belge oluştur.
-
-    Başlık ve anahtar kelimeler iki kez tekrarlanır; böylece TF-IDF'de daha yüksek
-    ağırlık kazanır. Anahtar kelimeler dergi sinyali olarak en güçlü kaynaktır.
-    """
+    """Başlık + özet + anahtar kelimeleri birleştirerek her makale için tek metin oluştur."""
     title    = articles["title"].fillna("").map(clean_text)
     abstract = articles["abstract"].fillna("").map(clean_text)
     a_kw     = articles["author_kw"].fillna("").map(clean_text)
     p_kw     = articles["plus_kw"].fillna("").map(clean_text)
 
-    # Başlık ve anahtar kelimeler iki kez ekleniyor — ampirik olarak top-5
-    # doğruluğunu birkaç puan artırıyor, konu modelini bozmadan.
+    # Başlık ve anahtar kelimeler iki kez tekrarlanıyor — TF-IDF'de daha fazla ağırlık kazansın diye
     return (title + " " + title + " "
             + abstract + " "
             + a_kw + " " + a_kw + " "
@@ -185,10 +163,7 @@ def fit_tfidf(documents: pd.Series,
 
 def journal_profiles(tfidf: sparse.csr_matrix,
                      publication_ids: np.ndarray) -> tuple[np.ndarray, sparse.csr_matrix]:
-    """Her dergi için ortalama TF-IDF vektörü, L2-normalize edilmiş.
-
-    Sıralı dergi id dizisi ve (n_dergiler, n_özellik) boyutlu seyrek matris döndürür.
-    """
+    """Her derginin ortalama TF-IDF vektörünü hesapla (L2-normalize edilmiş)."""
     df = pd.DataFrame({"pid": publication_ids, "row": np.arange(tfidf.shape[0])})
     grouped = df.groupby("pid")["row"].apply(np.array)
     pids = grouped.index.to_numpy()
@@ -229,7 +204,7 @@ def topic_terms(lda: LatentDirichletAllocation,
 
 
 class JournalFinder:
-    """Eğitilmiş TF-IDF + LDA modelini sarmalayarak sorgular için dergi sıralaması yapar."""
+    """Eğitilmiş modeli tutar ve yeni bir özet için dergi sıralaması döndürür."""
 
     def __init__(self,
                  vectorizer: TfidfVectorizer,
@@ -255,7 +230,7 @@ class JournalFinder:
 
         pids, jtfidf = journal_profiles(tfidf, corpus.articles["publication_id"].to_numpy())
 
-        # Her dergi için ortalama konu dağılımı -> "konu parmak izi"
+        # Her derginin ortalama konu dağılımı (LDA çıktısı)
         article_topics = lda.transform(tfidf)
         df = pd.DataFrame(article_topics)
         df["pid"] = corpus.articles["publication_id"].to_numpy()
@@ -266,7 +241,7 @@ class JournalFinder:
 
     def rank(self, abstract: str, top_k: int = 5) -> pd.DataFrame:
         if not abstract or not abstract.strip():
-            raise ValueError("Özet boş olamaz.")
+            raise ValueError("Özet boş bırakılamaz.")
 
         doc = clean_text(abstract)
         q_tfidf = self.vectorizer.transform([doc])
@@ -289,7 +264,7 @@ class JournalFinder:
 
 
 def cluster_journals_ward(journal_topics: np.ndarray, n_clusters: int = 12) -> np.ndarray:
-    """Dergileri konu matrisi üzerinde Ward aglomeratif kümelemeyle grupla (k-means değil)."""
+    """Dergileri konu vektörlerine göre Ward kümeleme ile grupla."""
     from sklearn.cluster import AgglomerativeClustering
     model = AgglomerativeClustering(n_clusters=n_clusters, linkage="ward")
     return model.fit_predict(journal_topics)
