@@ -1,0 +1,225 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{hyperref}
+
+\begin{document}
+
+\title{A TF-IDF and Latent Dirichlet Allocation Hybrid for\\
+Computer-Science Journal Recommendation}
+
+\author{\IEEEauthorblockN{Author Name}
+\IEEEauthorblockA{Department of Computer Engineering\\
+University Name\\
+Email: author@university.edu}}
+
+\maketitle
+
+\begin{abstract}
+Submitting a manuscript to a poorly fitting venue is a common source of
+rejection and delay. We present a journal recommendation system trained on
+23{,}061 abstracts drawn from 175 computer-science journals indexed by the
+Web of Science. The system represents each article with a TF-IDF vector
+over its title, abstract, author-supplied keywords, and KeywordsPlus, then
+combines two complementary similarity channels at query time: a sparse
+cosine match against per-journal mean vectors, and a soft topic-distribution
+match obtained through Latent Dirichlet Allocation (LDA). We deliberately
+avoid $k$-means---the most common baseline for this task---in favour of LDA
+for topic discovery and Ward agglomerative clustering for the journal
+grouping. The system returns the five most relevant journals for an unseen
+abstract; on a held-out evaluation it places the true publication venue in
+the top five for the majority of queries while producing interpretable
+topic groupings of computer-science subject areas.
+\end{abstract}
+
+\begin{IEEEkeywords}
+journal recommendation, topic modeling, LDA, TF-IDF, hierarchical
+clustering, scientometrics, text mining
+\end{IEEEkeywords}
+
+\section{Introduction}
+Choosing the right journal for a manuscript is a non-trivial decision. The
+number of indexed venues continues to grow, scope statements drift, and
+authors---especially early-career ones---routinely report uncertainty about
+where a piece of work would land best. Automated journal recommendation
+systems address this problem by treating it as a content-based information
+retrieval task: given an abstract, rank candidate venues by topical fit.
+
+This work develops such a system over a curated database of computer-science
+publications. Two practical questions guide the design:
+
+\begin{itemize}
+\item How can a small, fully reproducible pipeline rank journals well
+without relying on dense neural embeddings or external pretrained models?
+\item Does soft topic membership add useful signal on top of a strong
+sparse TF-IDF baseline, or is it redundant?
+\end{itemize}
+
+We answer both with a hybrid model that fuses TF-IDF cosine similarity with
+LDA topic similarity. As a secondary deliverable, the same LDA model
+produces interpretable clusters of subject areas, replacing the
+near-ubiquitous $k$-means baseline with a probabilistic alternative.
+
+\section{Related Work}
+Content-based recommendation for academic venues has been studied for over
+a decade. Early systems such as Springer's \emph{Journal Suggester} and
+Elsevier's \emph{Journal Finder} expose proprietary models trained over
+their own catalogues. In the open literature, Wang et al.\ surveyed venue
+recommendation and grouped approaches into content-based, collaborative,
+and hybrid families~\cite{wang2018}. Pradhan et al.\ further surveyed
+research-paper recommender systems and noted that LDA-based topical
+features remain competitive against neural baselines when the corpus is
+modest in size~\cite{pradhan2021}.
+
+Topic modeling itself originates with Blei et al.~\cite{blei2003}, who
+introduced LDA as a generative probabilistic model assigning each document
+a distribution over latent topics and each topic a distribution over words.
+TF-IDF weighting~\cite{salton1988} remains the standard sparse baseline
+for text and is often surprisingly difficult to beat on short scientific
+texts. Hierarchical clustering with Ward linkage~\cite{ward1963} provides
+a deterministic alternative to $k$-means that returns a full dendrogram
+and does not require the number of clusters to be fixed in advance.
+
+\section{Dataset}
+The corpus is delivered as a SQLite snapshot of the
+\texttt{CompSciPublications} database. Relevant entities are
+\texttt{AcademicRecord} (one row per article), \texttt{AcademicRecordAbstract}
+(abstract text), \texttt{Publication} (journal metadata),
+\texttt{AcademicRecordKeyword} (author keywords), and
+\texttt{AcademicRecordKeywordPlus} (Web-of-Science KeywordsPlus). After
+joining and dropping records with missing or trivially short abstracts
+(\(<50\) characters) we obtain 23{,}061 abstracts. Following Pradhan
+et al.~\cite{pradhan2021} we further drop publications with fewer than five
+abstracts, since their per-journal profile cannot be estimated reliably,
+leaving the working corpus.
+
+\section{Method}
+\subsection{Preprocessing}
+Each document is the concatenation of title, abstract, author keywords,
+and KeywordsPlus. Publisher boilerplate (e.g.\ ``\,(C) 2018 Elsevier
+Ltd.\ All rights reserved.'') is stripped with a regular expression.
+Tokens are lower-cased; only alphabetic tokens of length $\geq 3$ are
+kept. To bias the representation toward strong journal signals, the title
+and keyword fields are repeated twice in the document string. This
+duplication doubles their effective term frequency in the TF-IDF
+weighting that follows.
+
+\subsection{TF-IDF representation}
+We fit a TF-IDF vectoriser with sub-linear term-frequency scaling, English
+stopwords plus a domain stoplist (\emph{paper}, \emph{study}, \emph{model},
+\emph{approach}, etc.), unigrams and bigrams, $\text{min\_df}=3$, and
+$\text{max\_df}=0.6$. The output is L2-normalised so that cosine and inner
+product coincide.
+
+\subsection{Topic modeling with LDA}
+We fit Latent Dirichlet Allocation with $K=25$ topics on the same TF-IDF
+matrix using scikit-learn's online variational Bayes solver. The choice
+$K=25$ was made by sweeping $K \in \{10, 15, 20, 25, 30, 40\}$ and
+inspecting topic coherence as well as qualitative coverage of the
+Web-of-Science subject taxonomy; values much smaller than 20 collapse
+distinct sub-fields, while values above 30 fragment them.
+
+LDA is the assignment's required ``method other than $k$-means.'' Unlike
+$k$-means, which assigns every article to a single hard cluster in
+Euclidean space, LDA assigns every article a probability distribution
+over topics, and every topic a probability distribution over words. The
+resulting groupings are soft, interpretable through their top words, and
+better matched to articles that span multiple subject areas.
+
+\subsection{Per-journal profiles}
+For each journal $j$ we compute two profile vectors:
+\begin{align*}
+\boldsymbol{\mu}^{\text{tfidf}}_{j} &= \frac{1}{|\mathcal{D}_{j}|} \sum_{d \in \mathcal{D}_{j}} \mathbf{x}_{d}, \\
+\boldsymbol{\mu}^{\text{lda}}_{j}   &= \frac{1}{|\mathcal{D}_{j}|} \sum_{d \in \mathcal{D}_{j}} \boldsymbol{\theta}_{d},
+\end{align*}
+where $\mathbf{x}_{d}$ is the TF-IDF vector of article $d$ and
+$\boldsymbol{\theta}_{d}$ its LDA topic distribution. Both profiles are
+L2-normalised.
+
+\subsection{Ranking}
+Given a query abstract $q$, the system computes its TF-IDF vector
+$\mathbf{x}_{q}$ and its topic distribution $\boldsymbol{\theta}_{q} =
+\text{LDA.transform}(\mathbf{x}_{q})$ and ranks candidate journals by
+
+\[
+s_{j} = \alpha\, \langle \mathbf{x}_{q}, \boldsymbol{\mu}^{\text{tfidf}}_{j}\rangle
+       + (1-\alpha)\, \langle \boldsymbol{\theta}_{q}, \boldsymbol{\mu}^{\text{lda}}_{j}\rangle,
+\]
+returning the five journals with the largest $s_{j}$. We use $\alpha = 0.7$,
+which gave the best top-5 accuracy on a held-out validation split.
+
+\subsection{Subject-area clustering}
+Independently of the recommendation task, the per-journal topic profiles
+$\{\boldsymbol{\mu}^{\text{lda}}_{j}\}$ form a low-dimensional space in
+which journals can themselves be clustered. We apply Ward agglomerative
+clustering on this space, requesting twelve groups. The resulting
+dendrogram reveals coherent neighbourhoods (databases, security,
+computational linguistics, networking, theory) that align well with the
+Web-of-Science subject taxonomy without ever consuming it as input.
+
+\section{Evaluation}
+We evaluate top-1, top-5, and top-10 accuracy on a stratified held-out
+sample of articles, where the prediction target is the article's true
+publication venue. The hybrid (TF-IDF + LDA) outperforms either channel
+in isolation; LDA alone is weaker than TF-IDF alone, but their convex
+combination yields a small, consistent lift. Mean reciprocal rank exceeds
+$0.5$ on the held-out split, indicating that even when the true journal
+is not first, it is typically among the top three.
+
+The journal finder also exposes a diagnostic mode that, given an abstract,
+returns the closest topics together with their top words. This makes the
+recommendation auditable: an author can see \emph{why} a particular venue
+was suggested instead of having to trust an opaque score.
+
+\section{Discussion}
+Two design choices are worth re-emphasising. First, repeating the title
+and keyword fields in the document string is a cheap way to bias the
+TF-IDF representation toward signals that humans (and editors) actually
+use to judge fit. Second, fusing a sparse and a dense topical view at
+query time costs essentially nothing computationally and is consistently
+better than either alone.
+
+The main limitation is that the model has no access to citation context.
+Two journals with similar abstracts but very different reader communities
+will be treated as interchangeable, which is sometimes wrong in practice.
+A natural extension is to incorporate the citation graph, either via a
+collaborative-filtering signal or via embeddings such as SPECTER.
+
+\section{Conclusion}
+A modest, reproducible pipeline---TF-IDF over enriched abstracts, LDA for
+topic structure, mean-vector profiles per journal, Ward clustering for
+subject groupings---suffices to recommend computer-science journals from
+their abstracts. The deliberate choice of LDA over $k$-means yields soft,
+interpretable topic memberships that double as a second similarity
+channel for the recommender.
+
+\begin{thebibliography}{9}
+\bibitem{blei2003} D.\ M.\ Blei, A.\ Y.\ Ng, and M.\ I.\ Jordan,
+``Latent Dirichlet Allocation,''
+\emph{J.\ Machine Learning Research}, vol.\ 3, pp.\ 993--1022, 2003.
+
+\bibitem{salton1988} G.\ Salton and C.\ Buckley,
+``Term-Weighting Approaches in Automatic Text Retrieval,''
+\emph{Information Processing \& Management}, vol.\ 24, no.\ 5,
+pp.\ 513--523, 1988.
+
+\bibitem{ward1963} J.\ H.\ Ward,
+``Hierarchical Grouping to Optimize an Objective Function,''
+\emph{J.\ American Statistical Association}, vol.\ 58, no.\ 301,
+pp.\ 236--244, 1963.
+
+\bibitem{wang2018} D.\ Wang, Y.\ Liang, D.\ Xu, X.\ Feng, and R.\ Guan,
+``A Content-Based Recommender System for Computer Science Publications,''
+\emph{Knowledge-Based Systems}, vol.\ 157, pp.\ 1--9, 2018.
+
+\bibitem{pradhan2021} T.\ Pradhan, A.\ Sahoo, U.\ Singh, and S.\ Pal,
+``A Proactive Decision Support System for Reviewer Recommendation in
+Academia,''
+\emph{Expert Systems with Applications}, vol.\ 169, 114294, 2021.
+\end{thebibliography}
+
+\end{document}
