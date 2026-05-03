@@ -5,7 +5,7 @@ abstract, and produce interpretable topic clusters over the article corpus.
 
 ---
 
-## Quickstart (for instructors and TAs)
+## Quickstart
 
 **Requirements:** Python 3.9+, the file `CompSciencePub.sqlite` placed one
 folder above this one (i.e. `Data Mining Assignment/CompSciencePub.sqlite`).
