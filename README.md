@@ -1,4 +1,4 @@
-# Journal Finder
+# Journal Finder 
 
 Recommend the top-5 most relevant computer-science journals for a given
 abstract, and produce interpretable topic clusters over the article corpus.
@@ -74,5 +74,4 @@ across 466 publications; 23 061 of them carry abstract text.
 | --- | --- |
 | `journal_finder.py` | Library: corpus loader, vectoriser, LDA, finder. |
 | `journal_finder.ipynb` | Walk-through notebook with evaluation + plots. |
-| `report.tex` | IEEE-conference-format write-up. |
 | `README.md` | This file. |

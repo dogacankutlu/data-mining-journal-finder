@@ -1,6 +1,6 @@
-"""Bilgisayar Bilimleri yayın veritabanı üzerinde dergi önerici ve konu kümeleme.
-
-Yöntem: TF-IDF + LDA (k-means kullanılmadı). Dergi gruplandırması Ward kümeleme ile yapıldı.
+"""
+Data Mining Final Project — Harun Dogacan Kutlu 20180808023
+Journal Finder for Computer-Science Publications
 """
 
 from __future__ import annotations
@@ -186,7 +186,7 @@ def fit_topic_model(tfidf: sparse.csr_matrix,
         learning_offset=50.0,
         max_iter=20,
         random_state=random_state,
-        n_jobs=-1,
+        n_jobs=1,  # disk yazma gerektiren paralel işçi açılmasın
     )
     lda.fit(tfidf)
     return lda
